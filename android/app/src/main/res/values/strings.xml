@@ -1,0 +1,8 @@
+<resources>
+    <string name="app_name">BizAuto360 Companion</string>
+    <string name="title_settings">Companion Telephony Settings</string>
+    <string name="lbl_server_url">Backend API URL</string>
+    <string name="lbl_api_key">Device API Key</string>
+    <string name="btn_save">Save &amp; Start Sync Service</string>
+    <string name="lbl_status">Sync Status: Active</string>
+</resources>

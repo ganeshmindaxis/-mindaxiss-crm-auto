@@ -1,0 +1,47 @@
+HELP.md
+target/
+.mvn/wrapper/maven-wrapper.jar
+!**/src/main/**/target/
+!**/src/test/**/target/
+
+### STS ###
+.apt_generated
+.classpath
+.factorypath
+.project
+.settings
+.springBeans
+.sts4-cache
+
+### IntelliJ IDEA ###
+.idea
+*.iws
+*.iml
+*.ipr
+
+### NetBeans ###
+/nbproject/private/
+/nbbuild/
+/dist/
+/nbdist/
+/.nb-gradle/
+build/
+!**/src/main/**/build/
+!**/src/test/**/build/
+
+### VS Code ###
+.vscode/
+
+### Custom Ignores ###
+node_modules/
+whatsapp-gateway/node_modules/
+whatsapp-gateway/auth_info/
+whatsapp-gateway/auth_info_baileys/
+frontend/node_modules/
+frontend/dist/
+cloudflared.exe
+cloudflare.log
+bizauto360-backend/
+*.log
+*.tmp
+*.sql
