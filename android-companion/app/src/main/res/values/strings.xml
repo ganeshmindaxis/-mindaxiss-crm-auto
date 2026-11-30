@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">BizAuto360 Companion</string>
-    <string name="channel_id">bizauto360_call_sync</string>
-    <string name="channel_name">Call Sync Service</string>
-    <string name="channel_desc">Monitors calls and synchronizes post-call automation</string>
+    <string name="app_name">MindAxiss Telephony</string>
+    <string name="channel_id">mindaxiss_call_sync</string>
+    <string name="channel_name">MindAxiss Call Sync Service</string>
+    <string name="channel_desc">Monitors business calls and synchronizes post-call automation</string>
 </resources>

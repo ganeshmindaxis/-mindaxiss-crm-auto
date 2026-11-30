@@ -23,7 +23,7 @@ public class AppPreferences {
     private static final String KEY_LAST_SYNC_TIME = "last_sync_time";
     private static final String KEY_TEST_PHONE = "test_phone_number";
 
-    public static final String DEFAULT_SERVER_URL = "https://moral-questionnaire-planet-financial.trycloudflare.com";
+    public static final String DEFAULT_SERVER_URL = "https://mindaxiss-crm-auto.onrender.com";
 
     private final SharedPreferences prefs;
 

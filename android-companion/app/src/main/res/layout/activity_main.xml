@@ -22,7 +22,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="BizAuto360 Telephony Hub"
+                android:text="MindAxiss Telephony Gateway"
                 android:textColor="@color/text_white"
                 android:textSize="20sp"
                 android:textStyle="bold" />
@@ -93,7 +93,7 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="BizAuto360 Server URL"
+                android:text="MindAxiss Cloud Server URL"
                 android:textColor="@color/text_muted"
                 android:textSize="12sp" />
 
