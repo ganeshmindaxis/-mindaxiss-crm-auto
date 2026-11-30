@@ -42,7 +42,7 @@ public class SecurityConfig {
             .authorizeHttpRequests(auth -> auth
                 .dispatcherTypeMatchers(DispatcherType.FORWARD, DispatcherType.ERROR).permitAll()
                 .requestMatchers("/", "/index.html", "/login", "/onboard", "/dashboard", "/crm", "/calls", "/auto-message", "/devices", "/automation", "/messaging", "/ai", "/billing", "/team", "/settings").permitAll()
-                .requestMatchers("/assets/**", "/*.png", "/*.jpg", "/*.jpeg", "/*.ico", "/*.svg", "/favicon.ico", "/*.js", "/*.css", "/chatbot.js").permitAll()
+                .requestMatchers("/assets/**", "/*.png", "/*.jpg", "/*.jpeg", "/*.ico", "/*.svg", "/favicon.ico", "/*.js", "/*.css", "/*.apk", "/bizauto-companion.apk", "/chatbot.js").permitAll()
                 .requestMatchers(HttpMethod.GET, "/actuator/health", "/actuator/info").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/tenants").permitAll()
                 .requestMatchers(HttpMethod.POST, "/api/v1/tenants/onboard").permitAll()
