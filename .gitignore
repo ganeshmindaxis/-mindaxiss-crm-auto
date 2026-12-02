@@ -45,5 +45,6 @@ cloudflare.log
 bizauto360-backend/
 *.log
 *.tmp
+*.keystore
 /*.sql
 !src/main/resources/db/migration/*.sql

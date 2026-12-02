@@ -31,6 +31,8 @@ public class MainActivity extends Activity {
     private Button btnTestConnection;
     private TextView tvPermissionsStatus;
     private Button btnGrantPermissions;
+    private TextView tvBackgroundStatus;
+    private Button btnBackgroundSetup;
     private Button btnSimulateCall;
     private Button btnTestSimSms;
     private TextView tvEventLogs;
@@ -62,6 +64,8 @@ public class MainActivity extends Activity {
         btnTestConnection = findViewById(R.id.btnTestConnection);
         tvPermissionsStatus = findViewById(R.id.tvPermissionsStatus);
         btnGrantPermissions = findViewById(R.id.btnGrantPermissions);
+        tvBackgroundStatus = findViewById(R.id.tvBackgroundStatus);
+        btnBackgroundSetup = findViewById(R.id.btnBackgroundSetup);
         btnSimulateCall = findViewById(R.id.btnSimulateCall);
         btnTestSimSms = findViewById(R.id.btnTestSimSms);
         tvEventLogs = findViewById(R.id.tvEventLogs);
@@ -69,10 +73,14 @@ public class MainActivity extends Activity {
         switchAutoSync.setOnCheckedChangeListener((buttonView, isChecked) -> {
             prefs.setAutoSyncEnabled(isChecked);
             updateStatusBadge();
+            if (isChecked) {
+                startCompanionService();
+            }
         });
 
         btnTestConnection.setOnClickListener(v -> handleTestConnection());
         btnGrantPermissions.setOnClickListener(v -> requestRequiredPermissions());
+        btnBackgroundSetup.setOnClickListener(v -> openAlwaysOnBackgroundSettings());
         btnSimulateCall.setOnClickListener(v -> handleSimulateCall());
         btnTestSimSms.setOnClickListener(v -> handleTestSimSms());
     }
@@ -123,7 +131,7 @@ public class MainActivity extends Activity {
         }
 
         btnTestConnection.setEnabled(false);
-        btnTestConnection.setText("Pinging BizAuto360 Server...");
+        btnTestConnection.setText("Pinging MindAxiss Cloud...");
 
         apiClient.ping(url, key, new ApiClient.ApiCallback() {
             @Override
@@ -131,10 +139,10 @@ public class MainActivity extends Activity {
                 runOnUiThread(() -> {
                     btnTestConnection.setEnabled(true);
                     btnTestConnection.setText("Save & Test Cloud Connection");
-                    prefs.addLog("Ping successful! Connected to BizAuto360 cloud hub.", true);
+                    prefs.addLog("Ping successful! Connected to MindAxiss cloud hub.", true);
                     updateLogsDisplay();
                     updateStatusBadge();
-                    Toast.makeText(MainActivity.this, "Connected successfully to BizAuto360!", Toast.LENGTH_LONG).show();
+                    Toast.makeText(MainActivity.this, "Connected successfully to MindAxiss!", Toast.LENGTH_LONG).show();
                     startCompanionService();
                 });
             }
@@ -248,6 +256,71 @@ public class MainActivity extends Activity {
             btnGrantPermissions.setText("Grant Required Permissions");
             btnGrantPermissions.setEnabled(true);
         }
+
+        checkBackgroundOptimizationStatus();
+    }
+
+    private void checkBackgroundOptimizationStatus() {
+        boolean batteryUnrestricted = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            batteryUnrestricted = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        }
+
+        if (batteryUnrestricted) {
+            tvBackgroundStatus.setText("✓ 24/7 Background Battery: Unrestricted (Works Even When Closed)");
+            tvBackgroundStatus.setTextColor(getColor(R.color.emerald_500));
+            btnBackgroundSetup.setText("Open Autostart / App Battery Settings");
+        } else {
+            tvBackgroundStatus.setText("⚠ Battery Restricted: Tap below & choose 'Allow / Don't Optimize' for 24/7 sync");
+            tvBackgroundStatus.setTextColor(getColor(R.color.amber_500));
+            btnBackgroundSetup.setText("Enable 24/7 Background Sync (Always-On)");
+        }
+    }
+
+    private void openAlwaysOnBackgroundSettings() {
+        boolean promptedBattery = false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isIgnoringBatteryOptimizations(getPackageName())) {
+                try {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS);
+                    intent.setData(Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                    promptedBattery = true;
+                } catch (Exception ignored) {
+                }
+            }
+        }
+
+        if (!promptedBattery) {
+            // Try common OEM Autostart settings (Xiaomi, Oppo, Realme, Vivo, OnePlus), then fallback to App Details
+            Intent[] oemIntents = new Intent[]{
+                    new Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
+                    new Intent().setClassName("com.coloros.safecenter", "com.coloros.safecenter.permission.startup.StartupAppListActivity"),
+                    new Intent().setClassName("com.oplus.safecenter", "com.oplus.safecenter.permission.startup.StartupAppListActivity"),
+                    new Intent().setClassName("com.oppo.safe", "com.oppo.safe.permission.startup.StartupAppListActivity"),
+                    new Intent().setClassName("com.iqoo.secure", "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity"),
+                    new Intent().setClassName("com.vivo.permissionmanager", "com.vivo.permissionmanager.activity.BgStartUpManagerActivity")
+            };
+            boolean opened = false;
+            for (Intent oem : oemIntents) {
+                try {
+                    if (getPackageManager().resolveActivity(oem, PackageManager.MATCH_DEFAULT_ONLY) != null) {
+                        startActivity(oem);
+                        opened = true;
+                        break;
+                    }
+                } catch (Exception ignored) {
+                }
+            }
+            if (!opened) {
+                Intent appDetails = new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS);
+                appDetails.setData(Uri.parse("package:" + getPackageName()));
+                startActivity(appDetails);
+            }
+            Toast.makeText(this, "Enable 'Auto-launch / Allow background activity' once for 24/7 sync", Toast.LENGTH_LONG).show();
+        }
     }
 
     private void requestRequiredPermissions() {
@@ -299,12 +372,15 @@ public class MainActivity extends Activity {
 
     private void startCompanionService() {
         if (prefs.isAutoSyncEnabled() && !prefs.getApiKey().isEmpty()) {
-            Intent serviceIntent = new Intent(this, CallSyncService.class);
-            serviceIntent.setAction(CallSyncService.ACTION_START_FOREGROUND);
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                startForegroundService(serviceIntent);
-            } else {
-                startService(serviceIntent);
+            try {
+                Intent serviceIntent = new Intent(this, CallSyncService.class);
+                serviceIntent.setAction(CallSyncService.ACTION_START_FOREGROUND);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    startForegroundService(serviceIntent);
+                } else {
+                    startService(serviceIntent);
+                }
+            } catch (Exception ignored) {
             }
         }
     }

@@ -22,6 +22,10 @@ public class AppPreferences {
     private static final String KEY_EVENT_LOGS = "event_logs";
     private static final String KEY_LAST_SYNC_TIME = "last_sync_time";
     private static final String KEY_TEST_PHONE = "test_phone_number";
+    private static final String KEY_LAST_CALL_STATE = "last_call_state";
+    private static final String KEY_SAVED_NUMBER = "saved_call_number";
+    private static final String KEY_LAST_INCOMING = "last_call_incoming";
+    private static final String KEY_LAST_SYNCED_CALL_DATE = "last_synced_call_date";
 
     public static final String DEFAULT_SERVER_URL = "https://mindaxiss-crm-auto.onrender.com";
 
@@ -75,6 +79,38 @@ public class AppPreferences {
 
     public void setTestPhone(String phone) {
         prefs.edit().putString(KEY_TEST_PHONE, phone != null ? phone.trim() : "").apply();
+    }
+
+    public int getLastCallState() {
+        return prefs.getInt(KEY_LAST_CALL_STATE, 0);
+    }
+
+    public void setLastCallState(int state) {
+        prefs.edit().putInt(KEY_LAST_CALL_STATE, state).apply();
+    }
+
+    public String getSavedNumber() {
+        return prefs.getString(KEY_SAVED_NUMBER, "");
+    }
+
+    public void setSavedNumber(String number) {
+        prefs.edit().putString(KEY_SAVED_NUMBER, number != null ? number : "").apply();
+    }
+
+    public boolean isLastIncoming() {
+        return prefs.getBoolean(KEY_LAST_INCOMING, false);
+    }
+
+    public void setLastIncoming(boolean incoming) {
+        prefs.edit().putBoolean(KEY_LAST_INCOMING, incoming).apply();
+    }
+
+    public long getLastSyncedCallDate() {
+        return prefs.getLong(KEY_LAST_SYNCED_CALL_DATE, 0L);
+    }
+
+    public void setLastSyncedCallDate(long callDate) {
+        prefs.edit().putLong(KEY_LAST_SYNCED_CALL_DATE, callDate).apply();
     }
 
     public synchronized void addLog(String message, boolean success) {
