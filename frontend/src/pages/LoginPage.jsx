@@ -6,7 +6,7 @@ import { Lock, Mail, AlertCircle, ArrowRight, Loader2, Building2, Sparkles, Shie
 export default function LoginPage() {
   const navigate = useNavigate();
   const { login } = useAuth();
-  
+
   const [formData, setFormData] = useState({
     email: '',
     password: '',
@@ -52,9 +52,9 @@ export default function LoginPage() {
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
         {/* MindAxiss Brand Logo */}
         <Link to="/" className="inline-flex flex-col items-center mb-6 group">
-          <img 
-            src="/LOGO1-removebg-preview.png" 
-            alt="MindAxiss Logo" 
+          <img
+            src="/LOGO1-removebg-preview.png"
+            alt="MindAxiss Logo"
             className="h-16 w-auto object-contain drop-shadow-[0_0_20px_rgba(99,102,241,0.4)] mb-3 transition transform group-hover:scale-105"
             onError={(e) => {
               e.target.onerror = null;
