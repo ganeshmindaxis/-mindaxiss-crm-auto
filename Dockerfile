@@ -34,7 +34,7 @@ COPY --from=node-build /app/whatsapp-gateway/node_modules /app/whatsapp-gateway/
 
 # Copy startup orchestrator script
 COPY start.sh /app/start.sh
-RUN chmod +x /app/start.sh
+RUN sed -i 's/\r$//' /app/start.sh && chmod +x /app/start.sh
 
 EXPOSE 8080
 ENTRYPOINT ["/app/start.sh"]

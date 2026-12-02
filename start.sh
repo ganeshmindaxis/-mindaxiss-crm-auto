@@ -1,8 +1,8 @@
 #!/bin/sh
 set -e
 
-echo "=== Starting MindAxiss WhatsApp Web Gateway (port 3001) ==="
-cd /app/whatsapp-gateway && PORT=3001 node server.js &
+echo "=== Starting MindAxiss WhatsApp Web Gateway (internal 127.0.0.1:3001) ==="
+(cd /app/whatsapp-gateway && GATEWAY_PORT=3001 node server.js) &
 
 echo "=== Starting MindAxiss Spring Boot Backend (port ${PORT:-8080}) ==="
 cd /app

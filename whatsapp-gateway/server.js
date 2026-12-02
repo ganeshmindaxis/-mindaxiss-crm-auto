@@ -2,7 +2,7 @@ const express = require('express');
 const cors = require('cors');
 const QRCode = require('qrcode');
 const qrcodeTerminal = require('qrcode-terminal');
-const { default: makeWASocket, DisconnectReason, useMultiFileAuthState } = require('@whiskeysockets/baileys');
+const { default: makeWASocket, DisconnectReason, useMultiFileAuthState, fetchLatestBaileysVersion } = require('@whiskeysockets/baileys');
 const pino = require('pino');
 const path = require('path');
 const fs = require('fs');
@@ -11,7 +11,7 @@ const app = express();
 app.use(cors());
 app.use(express.json());
 
-const PORT = process.env.PORT || 3001;
+const PORT = Number(process.env.GATEWAY_PORT || 3001);
 const SESSION_DIR = path.join(__dirname, 'auth_info');
 
 let sock = null;
@@ -22,12 +22,21 @@ let connectedPhone = null;
 async function startWhatsApp() {
   try {
     const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
+    let version;
+    try {
+      const latest = await fetchLatestBaileysVersion();
+      version = latest.version;
+      console.log('[WhatsApp Web Gateway] Using WA Web version:', version);
+    } catch (verErr) {
+      console.warn('[WhatsApp Web Gateway] Could not fetch latest WA version, using default:', verErr.message);
+    }
 
     sock = makeWASocket({
       auth: state,
+      ...(version ? { version } : {}),
       printQRInTerminal: false,
       logger: pino({ level: 'silent' }),
-      browser: ['BizAuto360', 'Chrome', '1.0.0']
+      browser: ['MindAxiss', 'Chrome', '120.0.0']
     });
 
     sock.ev.on('creds.update', saveCreds);
@@ -51,7 +60,10 @@ async function startWhatsApp() {
         connectionStatus = 'DISCONNECTED';
         currentQr = null;
         connectedPhone = null;
-        if (shouldReconnect) {
+        if (statusCode === DisconnectReason.loggedOut && fs.existsSync(SESSION_DIR)) {
+          fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+          setTimeout(startWhatsApp, 2000);
+        } else if (shouldReconnect) {
           setTimeout(startWhatsApp, 3000);
         }
       } else if (connection === 'open') {
@@ -157,7 +169,7 @@ app.post('/logout', async (req, res) => {
   }
 });
 
-app.listen(PORT, () => {
-  console.log(`[WhatsApp Web Gateway] Service running on http://localhost:${PORT}`);
+app.listen(PORT, '127.0.0.1', () => {
+  console.log(`[WhatsApp Web Gateway] Service running internally on http://127.0.0.1:${PORT}`);
   startWhatsApp();
 });
