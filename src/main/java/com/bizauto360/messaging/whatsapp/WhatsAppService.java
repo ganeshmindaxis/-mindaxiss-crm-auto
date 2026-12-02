@@ -11,6 +11,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpEntity;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
@@ -251,9 +252,16 @@ public class WhatsAppService {
         return configRepository.save(cfg);
     }
 
+    private RestTemplate createGatewayRestTemplate() {
+        SimpleClientHttpRequestFactory factory = new SimpleClientHttpRequestFactory();
+        factory.setConnectTimeout(3000);
+        factory.setReadTimeout(8000);
+        return new RestTemplate(factory);
+    }
+
     public String dispatchWhatsAppWebGateway(String recipientPhone, String content) {
         try {
-            RestTemplate rest = new RestTemplate();
+            RestTemplate rest = createGatewayRestTemplate();
             Map<?, ?> statusRes = rest.getForObject(gatewayUrl + "/status", Map.class);
             if (statusRes != null && "CONNECTED".equals(statusRes.get("status"))) {
                 HttpHeaders headers = new HttpHeaders();
@@ -269,14 +277,14 @@ public class WhatsAppService {
                 }
             }
         } catch (Exception ex) {
-            log.debug("WhatsApp Web Gateway offline or unreachable: {}", ex.getMessage());
+            log.warn("WhatsApp Web Gateway offline or unreachable: {}", ex.getMessage());
         }
         return null;
     }
 
     public Map<?, ?> getQrGatewayStatus() {
         try {
-            RestTemplate rest = new RestTemplate();
+            RestTemplate rest = createGatewayRestTemplate();
             return rest.getForObject(gatewayUrl + "/status", Map.class);
         } catch (Exception ex) {
             Map<String, Object> fallback = new HashMap<>();
@@ -288,7 +296,7 @@ public class WhatsAppService {
 
     public Map<?, ?> logoutQrGateway() {
         try {
-            RestTemplate rest = new RestTemplate();
+            RestTemplate rest = createGatewayRestTemplate();
             return rest.postForObject(gatewayUrl + "/logout", null, Map.class);
         } catch (Exception ex) {
             Map<String, Object> fallback = new HashMap<>();

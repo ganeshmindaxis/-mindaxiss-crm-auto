@@ -19,4 +19,7 @@ public interface CallEventRepository extends JpaRepository<CallEvent, Long> {
 
     boolean existsByTenant_IdAndPhoneNumberAndFollowupCreatedTrueAndCallTimestampAfter(
             Long tenantId, String phoneNumber, java.time.LocalDateTime timestamp);
+
+    boolean existsByTenant_IdAndPhoneNumberAndFollowupCreatedTrueAndCallTimestampAfterAndIdNot(
+            Long tenantId, String phoneNumber, java.time.LocalDateTime timestamp, Long id);
 }

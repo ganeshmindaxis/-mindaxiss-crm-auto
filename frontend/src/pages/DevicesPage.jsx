@@ -42,37 +42,13 @@ export default function DevicesPage() {
         setDevices(res.data);
         setSimDevice(res.data[0].apiKey);
       } else {
-        const activeDevices = [
-          { 
-            id: 1, 
-            deviceIdentifier: 'dev_mindaxiss_sim1', 
-            deviceName: 'MindAxiss Telephony Gateway (Active)', 
-            deviceModel: 'Android Hardware SIM Hub', 
-            phoneNumber: '+91 93223 00446', 
-            apiKey: 'dev_ss6_9322300446_companionkey', 
-            status: 'ACTIVE', 
-            lastSyncAt: new Date().toISOString() 
-          }
-        ];
-        setDevices(activeDevices);
-        setSimDevice('dev_ss6_9322300446_companionkey');
+        setDevices([]);
+        setSimDevice('');
       }
     } catch (err) {
       console.error(err);
-      const activeDevices = [
-        { 
-          id: 1, 
-          deviceIdentifier: 'dev_mindaxiss_sim1', 
-          deviceName: 'MindAxiss Telephony Gateway (Active)', 
-          deviceModel: 'Android Hardware SIM Hub', 
-          phoneNumber: '+91 93223 00446', 
-          apiKey: 'dev_ss6_9322300446_companionkey', 
-          status: 'ACTIVE', 
-          lastSyncAt: new Date().toISOString() 
-        }
-      ];
-      setDevices(activeDevices);
-      setSimDevice('dev_ss6_9322300446_companionkey');
+      setDevices([]);
+      setSimDevice('');
     } finally {
       setLoading(false);
     }

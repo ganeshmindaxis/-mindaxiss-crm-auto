@@ -1,6 +1,7 @@
 package com.bizauto360.tenant;
 
 import java.time.LocalDateTime;
+import java.util.UUID;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -9,6 +10,8 @@ import org.springframework.transaction.annotation.Transactional;
 import com.bizauto360.auth.JwtService;
 import com.bizauto360.auth.RefreshToken;
 import com.bizauto360.auth.RefreshTokenRepository;
+import com.bizauto360.automation.AutoMessageConfig;
+import com.bizauto360.automation.AutoMessageConfigRepository;
 import com.bizauto360.business.Branch;
 import com.bizauto360.business.BranchRepository;
 import com.bizauto360.business.Business;
@@ -16,6 +19,8 @@ import com.bizauto360.business.BusinessRepository;
 import com.bizauto360.common.context.TenantContext;
 import com.bizauto360.common.exception.DuplicateResourceException;
 import com.bizauto360.common.exception.ResourceNotFoundException;
+import com.bizauto360.device.Device;
+import com.bizauto360.device.DeviceRepository;
 import com.bizauto360.tenant.dto.TenantCreateRequest;
 import com.bizauto360.tenant.dto.TenantOnboardRequest;
 import com.bizauto360.tenant.dto.TenantOnboardResponse;
@@ -34,6 +39,8 @@ public class TenantService {
     private final BusinessRepository businessRepository;
     private final BranchRepository branchRepository;
     private final RefreshTokenRepository refreshTokenRepository;
+    private final DeviceRepository deviceRepository;
+    private final AutoMessageConfigRepository autoMessageConfigRepository;
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
 
@@ -43,6 +50,8 @@ public class TenantService {
             BusinessRepository businessRepository,
             BranchRepository branchRepository,
             RefreshTokenRepository refreshTokenRepository,
+            DeviceRepository deviceRepository,
+            AutoMessageConfigRepository autoMessageConfigRepository,
             PasswordEncoder passwordEncoder,
             JwtService jwtService) {
         this.tenantRepository = tenantRepository;
@@ -50,6 +59,8 @@ public class TenantService {
         this.businessRepository = businessRepository;
         this.branchRepository = branchRepository;
         this.refreshTokenRepository = refreshTokenRepository;
+        this.deviceRepository = deviceRepository;
+        this.autoMessageConfigRepository = autoMessageConfigRepository;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
     }
@@ -133,6 +144,29 @@ public class TenantService {
         owner.setRole(UserRole.OWNER);
         owner.setStatus(UserStatus.ACTIVE);
         User savedOwner = userRepository.save(owner);
+
+        // 4b. Provision default Telephony Device & Auto-Message Config for this new tenant
+        Device defaultDevice = new Device();
+        defaultDevice.setTenant(savedTenant);
+        defaultDevice.setDeviceIdentifier("dev_" + UUID.randomUUID().toString().substring(0, 8));
+        defaultDevice.setDeviceName("Primary Business Handset");
+        defaultDevice.setDeviceModel("Android Companion");
+        defaultDevice.setPhoneNumber(request.getBusinessPhone() != null ? request.getBusinessPhone() : request.getPhone());
+        defaultDevice.setAndroidVersion("Android 14");
+        defaultDevice.setAppVersion("1.1.0");
+        defaultDevice.setApiKey("dev_" + UUID.randomUUID().toString().replace("-", ""));
+        defaultDevice.setStatus("ACTIVE");
+        defaultDevice.setAssignedUser(savedOwner);
+        deviceRepository.save(defaultDevice);
+
+        AutoMessageConfig defaultAutoMsg = new AutoMessageConfig();
+        defaultAutoMsg.setTenant(savedTenant);
+        defaultAutoMsg.setEnabled(true);
+        defaultAutoMsg.setIncomingEnabled(true);
+        defaultAutoMsg.setOutgoingEnabled(false);
+        defaultAutoMsg.setMissedEnabled(true);
+        defaultAutoMsg.setPreferredChannel("WHATSAPP");
+        autoMessageConfigRepository.save(defaultAutoMsg);
 
         // 5. Generate Access & Refresh Tokens
         String accessToken = jwtService.generateToken(savedOwner);

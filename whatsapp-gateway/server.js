@@ -131,7 +131,9 @@ app.post('/send', async (req, res) => {
 
   try {
     let cleanPhone = phone.replace(/[^0-9]/g, '');
-    if (cleanPhone.length === 10) {
+    if (cleanPhone.length === 11 && cleanPhone.startsWith('0')) {
+      cleanPhone = '91' + cleanPhone.substring(1);
+    } else if (cleanPhone.length === 10) {
       cleanPhone = '91' + cleanPhone; // India country code default
     }
     const jid = `${cleanPhone}@s.whatsapp.net`;

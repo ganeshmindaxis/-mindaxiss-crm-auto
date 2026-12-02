@@ -11,6 +11,7 @@ import java.util.Optional;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -39,6 +40,9 @@ public class AutoMessageService {
     private final SmsService smsService;
     private final AutomationExecutionRepository executionRepository;
     private final CustomerRepository customerRepository;
+
+    @Value("${app.public-base-url:https://mindaxiss-crm-auto.onrender.com}")
+    private String publicBaseUrl;
 
     public AutoMessageService(
             AutoMessageConfigRepository configRepository,
@@ -157,7 +161,7 @@ public class AutoMessageService {
             templateText = "Thank you for contacting {BUSINESS_NAME}! Check our digital catalog: {CARD_LINK}";
         }
 
-        String cardLink = "https://bizauto360.com/c/" + tenant.getSlug();
+        String cardLink = publicBaseUrl + "/c/" + tenant.getSlug();
         String hoursStr = cfg.getBusinessHoursStart() + " - " + cfg.getBusinessHoursEnd();
 
         return templateText
@@ -172,15 +176,15 @@ public class AutoMessageService {
     /**
      * Core After-Call Auto-Messaging Trigger (ConnectIt-style automation)
      */
-    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.REQUIRES_NEW)
+    @Transactional
     public void processAfterCallEvent(CallEvent event) {
         if (event == null || event.getTenant() == null) return;
-        Tenant tenant = event.getTenant();
-        Long tenantId = tenant.getId();
+        Long tenantId = event.getTenant().getId();
+        Tenant tenant = tenantRepository.findById(tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
 
-        Optional<AutoMessageConfig> cfgOpt = configRepository.findByTenant_Id(tenantId);
-        if (cfgOpt.isEmpty()) return;
-        AutoMessageConfig cfg = cfgOpt.get();
+        AutoMessageConfig cfg = configRepository.findByTenant_Id(tenantId)
+                .orElseGet(() -> createDefaultConfig(tenantId));
 
         if (!cfg.isEnabled()) {
             log.info("Auto-message disabled for tenant {}", tenantId);
@@ -211,11 +215,11 @@ public class AutoMessageService {
             return;
         }
 
-        // 2. Anti-Spam: Repeat Gap Control (e.g. 24h gap)
-        if (cfg.getRepeatIntervalHours() > 0) {
+        // 2. Anti-Spam: Repeat Gap Control (e.g. 24h gap) — exclude the current call event ID
+        if (cfg.getRepeatIntervalHours() > 0 && event.getId() != null) {
             LocalDateTime threshold = LocalDateTime.now().minusHours(cfg.getRepeatIntervalHours());
-            boolean recentFollowUp = callEventRepository.existsByTenant_IdAndPhoneNumberAndFollowupCreatedTrueAndCallTimestampAfter(
-                    tenantId, phone, threshold);
+            boolean recentFollowUp = callEventRepository.existsByTenant_IdAndPhoneNumberAndFollowupCreatedTrueAndCallTimestampAfterAndIdNot(
+                    tenantId, phone, threshold, event.getId());
             if (recentFollowUp) {
                 log.info("Anti-spam active: Auto-message already sent to {} within last {} hours", phone, cfg.getRepeatIntervalHours());
                 return;
@@ -252,7 +256,7 @@ public class AutoMessageService {
         }
 
         // 4. Merge tags
-        String cardLink = "https://bizauto360.com/c/" + tenant.getSlug();
+        String cardLink = publicBaseUrl + "/c/" + tenant.getSlug();
         String hoursStr = cfg.getBusinessHoursStart() + " - " + cfg.getBusinessHoursEnd();
 
         String finalMessage = templateText
@@ -304,7 +308,7 @@ public class AutoMessageService {
         if (template == null || template.isBlank()) {
             template = "Hello {NAME}! Thank you for reaching out to {BUSINESS_NAME}. View our catalog: {CARD_LINK}";
         }
-        String cardLink = cfg.isDigitalCardEnabled() ? "http://localhost:5173/c/" + tenant.getSlug() : "";
+        String cardLink = cfg.isDigitalCardEnabled() ? publicBaseUrl + "/c/" + tenant.getSlug() : "";
         String msg = template
                 .replace("{NAME}", "Valued Customer")
                 .replace("{BUSINESS_NAME}", tenant.getBusinessName())

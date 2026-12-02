@@ -4,8 +4,11 @@ import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import com.bizauto360.ai.AiService;
 import com.bizauto360.automation.AutoMessageService;
@@ -24,6 +27,8 @@ import com.bizauto360.tenant.TenantRepository;
 @Service
 public class CallEventService {
 
+    private static final Logger log = LoggerFactory.getLogger(CallEventService.class);
+
     private final CallEventRepository callEventRepository;
     private final CustomerRepository customerRepository;
     private final DeviceRepository deviceRepository;
@@ -31,6 +36,7 @@ public class CallEventService {
     private final TaskRepository taskRepository;
     private final AutoMessageService autoMessageService;
     private final AiService aiService;
+    private final TransactionTemplate transactionTemplate;
 
     public CallEventService(
             CallEventRepository callEventRepository,
@@ -39,7 +45,8 @@ public class CallEventService {
             TenantRepository tenantRepository,
             TaskRepository taskRepository,
             AutoMessageService autoMessageService,
-            AiService aiService) {
+            AiService aiService,
+            TransactionTemplate transactionTemplate) {
         this.callEventRepository = callEventRepository;
         this.customerRepository = customerRepository;
         this.deviceRepository = deviceRepository;
@@ -47,6 +54,7 @@ public class CallEventService {
         this.taskRepository = taskRepository;
         this.autoMessageService = autoMessageService;
         this.aiService = aiService;
+        this.transactionTemplate = transactionTemplate;
     }
 
     @Transactional(readOnly = true)
@@ -55,85 +63,89 @@ public class CallEventService {
         return callEventRepository.findByTenant_IdOrderByCallTimestampDesc(tenantId);
     }
 
-    @Transactional
     public CallEvent logCallEvent(String phone, String callType, int durationSeconds, LocalDateTime timestamp, String notes, String apiKey) {
         return logCallEvent(phone, null, callType, durationSeconds, timestamp, notes, apiKey);
     }
 
-    @Transactional
     public CallEvent logCallEvent(String phone, String callerName, String callType, int durationSeconds, LocalDateTime timestamp, String notes, String apiKey) {
-        Long tenantId = TenantContext.getTenantId();
-        Device device = null;
+        Long initialTenantId = TenantContext.getTenantId();
 
-        // If called by Android companion via device API key:
-        if (apiKey != null && !apiKey.isBlank()) {
-            device = deviceRepository.findByApiKeyAndStatus(apiKey, "ACTIVE")
-                    .orElseThrow(() -> new UnauthorizedException("Invalid device API key"));
-            tenantId = device.getTenant().getId();
-            device.setLastSyncAt(LocalDateTime.now());
-            deviceRepository.save(device);
-        }
+        // Persist the call event, customer, and follow-up task in a dedicated committed transaction
+        // BEFORE running after-call auto-messaging, so downstream writes never lock-wait on this transaction.
+        CallEvent savedEvent = transactionTemplate.execute(status -> {
+            Long tenantId = initialTenantId;
+            Device device = null;
 
-        if (tenantId == null) {
-            throw new UnauthorizedException("No authenticated tenant context");
-        }
-
-        Tenant tenant = tenantRepository.findById(tenantId)
-                .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
-
-        CallEvent event = new CallEvent();
-        event.setTenant(tenant);
-        event.setDevice(device);
-        if (device != null && device.getAssignedUser() != null) {
-            event.setUser(device.getAssignedUser());
-        }
-        event.setPhoneNumber(phone);
-        event.setCallType(callType != null ? callType.toUpperCase() : "INCOMING");
-        event.setDurationSeconds(durationSeconds);
-        event.setCallTimestamp(timestamp != null ? timestamp : LocalDateTime.now());
-        event.setNotes(notes);
-
-        // Auto-match or create Customer in CRM
-        Customer customer = customerRepository.findByTenant_IdAndPhone(tenantId, phone).orElse(null);
-        if (customer == null) {
-            customer = new Customer();
-            customer.setTenant(tenant);
-            customer.setName(callerName != null && !callerName.isBlank() && !callerName.equalsIgnoreCase("Unknown") 
-                    ? callerName : "Caller " + phone);
-            customer.setPhone(phone);
-            customer.setCustomerType("INDIVIDUAL");
-            customer.setSource("ANDROID_COMPANION");
-            customer.setStatus("ACTIVE");
-            customer = customerRepository.save(customer);
-        }
-        if (customer != null) {
-            event.setCustomer(customer);
-        }
-
-        // Intelligent Automation: If missed call, automatically schedule follow-up task
-        if ("MISSED".equalsIgnoreCase(callType)) {
-            Task followUp = new Task();
-            followUp.setTenant(tenant);
-            followUp.setTitle("Follow up missed call from " + phone);
-            followUp.setDescription("Auto-created from missed call event at " + event.getCallTimestamp());
-            followUp.setPriority("HIGH");
-            followUp.setStatus("PENDING");
-            followUp.setDueDate(LocalDateTime.now().plusHours(2));
-            followUp.setRelatedType("CALL_EVENT");
-            if (device != null && device.getAssignedUser() != null) {
-                followUp.setAssignedUser(device.getAssignedUser());
+            // If called by Android companion via device API key:
+            if (apiKey != null && !apiKey.isBlank()) {
+                device = deviceRepository.findByApiKeyAndStatus(apiKey, "ACTIVE")
+                        .orElseThrow(() -> new UnauthorizedException("Invalid device API key"));
+                tenantId = device.getTenant().getId();
+                device.setLastSyncAt(LocalDateTime.now());
+                deviceRepository.save(device);
             }
-            taskRepository.save(followUp);
-            event.setFollowupCreated(true);
-        }
 
-        CallEvent savedEvent = callEventRepository.saveAndFlush(event);
+            if (tenantId == null) {
+                throw new UnauthorizedException("No authenticated tenant context");
+            }
 
-        // Intelligent CONNECTit-style After-Call Auto-Messaging Trigger
+            Tenant tenant = tenantRepository.findById(tenantId)
+                    .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+
+            CallEvent event = new CallEvent();
+            event.setTenant(tenant);
+            event.setDevice(device);
+            if (device != null && device.getAssignedUser() != null) {
+                event.setUser(device.getAssignedUser());
+            }
+            event.setPhoneNumber(phone);
+            event.setCallType(callType != null ? callType.toUpperCase() : "INCOMING");
+            event.setDurationSeconds(durationSeconds);
+            event.setCallTimestamp(timestamp != null ? timestamp : LocalDateTime.now());
+            event.setNotes(notes);
+
+            // Auto-match or create Customer in CRM
+            Customer customer = customerRepository.findByTenant_IdAndPhone(tenantId, phone).orElse(null);
+            if (customer == null) {
+                customer = new Customer();
+                customer.setTenant(tenant);
+                customer.setName(callerName != null && !callerName.isBlank() && !callerName.equalsIgnoreCase("Unknown")
+                        ? callerName : "Caller " + phone);
+                customer.setPhone(phone);
+                customer.setCustomerType("INDIVIDUAL");
+                customer.setSource("ANDROID_COMPANION");
+                customer.setStatus("ACTIVE");
+                customer = customerRepository.save(customer);
+            }
+            if (customer != null) {
+                event.setCustomer(customer);
+            }
+
+            // Intelligent Automation: If missed call, automatically schedule follow-up task
+            if ("MISSED".equalsIgnoreCase(callType)) {
+                Task followUp = new Task();
+                followUp.setTenant(tenant);
+                followUp.setTitle("Follow up missed call from " + phone);
+                followUp.setDescription("Auto-created from missed call event at " + event.getCallTimestamp());
+                followUp.setPriority("HIGH");
+                followUp.setStatus("PENDING");
+                followUp.setDueDate(LocalDateTime.now().plusHours(2));
+                followUp.setRelatedType("CALL_EVENT");
+                if (device != null && device.getAssignedUser() != null) {
+                    followUp.setAssignedUser(device.getAssignedUser());
+                }
+                taskRepository.save(followUp);
+                event.setFollowupCreated(true);
+            }
+
+            return callEventRepository.saveAndFlush(event);
+        });
+
+        // After-Call Auto-Messaging Trigger (runs after CallEvent commit so zero lock contention)
         try {
             autoMessageService.processAfterCallEvent(savedEvent);
         } catch (Exception ex) {
-            // Non-blocking log
+            log.error("After-call auto-message trigger failed for callEvent {}", savedEvent != null ? savedEvent.getId() : null, ex);
         }
 
         // Resolve SIM SMS text for Android Companion Option 1 (Zero Cost SIM SMS)
@@ -144,7 +156,7 @@ public class CallEventService {
                 savedEvent.setSendSimSms(true);
             }
         } catch (Exception ex) {
-            // Non-blocking log
+            log.warn("Could not resolve SIM SMS text for callEvent {}", savedEvent != null ? savedEvent.getId() : null, ex);
         }
 
         return savedEvent;
