@@ -90,7 +90,7 @@ public class PublicChatbotController {
         String phone = tenant.getPhone();
         String website = "";
         String hours = "09:00 - 19:00";
-        String catalogUrl = "https://bizauto360.com/c/" + tenant.getSlug();
+        String catalogUrl = "https://mindaxiss-crm-auto.onrender.com/c/" + tenant.getSlug();
 
         if (bizOpt.isPresent()) {
             Business b = bizOpt.get();
