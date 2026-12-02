@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 
+import com.bizauto360.business.BusinessRepository;
 import com.bizauto360.common.context.TenantContext;
 import com.bizauto360.common.exception.ResourceNotFoundException;
 import com.bizauto360.common.exception.UnauthorizedException;
@@ -27,6 +28,7 @@ import com.bizauto360.user.UserRepository;
 public class AiService {
 
     private static final Logger log = LoggerFactory.getLogger(AiService.class);
+    private static final int MAX_KNOWLEDGE_CONTEXT_CHARS = 16000;
 
     @Value("${app.ai.groq.api-key:}")
     private String groqApiKey;
@@ -39,6 +41,8 @@ public class AiService {
     private final KnowledgeDocumentRepository knowledgeRepository;
     private final TenantRepository tenantRepository;
     private final UserRepository userRepository;
+    private final BusinessRepository businessRepository;
+    private final WebsiteCrawlerService websiteCrawlerService;
     private final RestTemplate restTemplate = new RestTemplate();
 
     public AiService(
@@ -46,12 +50,16 @@ public class AiService {
             AiMessageRepository messageRepository,
             KnowledgeDocumentRepository knowledgeRepository,
             TenantRepository tenantRepository,
-            UserRepository userRepository) {
+            UserRepository userRepository,
+            BusinessRepository businessRepository,
+            WebsiteCrawlerService websiteCrawlerService) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
         this.knowledgeRepository = knowledgeRepository;
         this.tenantRepository = tenantRepository;
         this.userRepository = userRepository;
+        this.businessRepository = businessRepository;
+        this.websiteCrawlerService = websiteCrawlerService;
     }
 
     @Transactional
@@ -156,6 +164,56 @@ public class AiService {
         knowledgeRepository.delete(doc);
     }
 
+    @Transactional
+    public Map<String, Object> syncWebsiteKnowledge(String websiteUrl) {
+        Long tenantId = getRequiredTenantId();
+        Tenant tenant = tenantRepository.findById(tenantId)
+                .orElseThrow(() -> new ResourceNotFoundException("Tenant not found"));
+
+        WebsiteCrawlerService.CrawlResult crawl = websiteCrawlerService.crawlWebsite(websiteUrl);
+
+        // Replace previous WEBSITE-synced knowledge for this tenant so re-syncing stays clean
+        List<KnowledgeDocument> existing = knowledgeRepository.findByTenant_IdAndSourceType(tenantId, "WEBSITE");
+        if (!existing.isEmpty()) {
+            knowledgeRepository.deleteAll(existing);
+            knowledgeRepository.flush();
+        }
+
+        String title = "Live Website: " + crawl.getNormalizedUrl();
+        if (title.length() > 195) {
+            title = title.substring(0, 195);
+        }
+
+        KnowledgeDocument doc = new KnowledgeDocument();
+        doc.setTenant(tenant);
+        doc.setTitle(title);
+        doc.setContent(crawl.getCombinedContent());
+        doc.setSourceType("WEBSITE");
+        KnowledgeDocument saved = knowledgeRepository.save(doc);
+
+        // Persist the domain URL on Business profile too
+        businessRepository.findByTenant_Id(tenantId).ifPresent(b -> {
+            b.setWebsite(crawl.getNormalizedUrl());
+            businessRepository.save(b);
+        });
+
+        Map<String, Object> result = new HashMap<>();
+        result.put("document", saved);
+        result.put("websiteUrl", crawl.getNormalizedUrl());
+        result.put("siteTitle", crawl.getSiteTitle());
+        result.put("pagesCrawled", crawl.getCrawledUrls().size());
+        result.put("crawledUrls", crawl.getCrawledUrls());
+        result.put("characterCount", crawl.getCombinedContent().length());
+        return result;
+    }
+
+    private String capContext(String context) {
+        if (context == null) return "";
+        return context.length() > MAX_KNOWLEDGE_CONTEXT_CHARS
+                ? context.substring(0, MAX_KNOWLEDGE_CONTEXT_CHARS)
+                : context;
+    }
+
     private String callGroqApi(String userPrompt, String knowledgeContext, String businessName) {
         try {
             String url = "https://api.groq.com/openai/v1/chat/completions";
@@ -164,9 +222,10 @@ public class AiService {
             headers.setContentType(MediaType.APPLICATION_JSON);
             headers.setBearerAuth(groqApiKey);
 
-            String systemPrompt = "You are BizAuto360 AI Assistant for " + businessName + ".\n"
+            String capped = capContext(knowledgeContext);
+            String systemPrompt = "You are MindAxiss AI Assistant for " + businessName + ".\n"
                     + "Help customers and employees with sales, CRM queries, and business automation.\n"
-                    + (knowledgeContext.isBlank() ? "" : "Relevant Business Knowledge:\n" + knowledgeContext);
+                    + (capped.isBlank() ? "" : "Relevant Business Knowledge:\n" + capped);
 
             Map<String, Object> body = new HashMap<>();
             body.put("model", groqModel);
@@ -204,7 +263,7 @@ public class AiService {
                 .map(d -> d.getTitle() + ":\n" + d.getContent())
                 .collect(Collectors.joining("\n\n"));
 
-        String fullContext = (businessContext != null && !businessContext.isBlank() ? businessContext + "\n\n" : "") + knowledgeContext;
+        String fullContext = capContext((businessContext != null && !businessContext.isBlank() ? businessContext + "\n\n" : "") + knowledgeContext);
 
         String systemPrompt = "You are the friendly, intelligent, and professional official AI Assistant for \"" + businessName + "\" on their website.\n"
                 + "Goal: Answer visitor questions accurately, warmly, and concisely using ONLY the business knowledge provided below.\n"
@@ -263,10 +322,12 @@ public class AiService {
     }
 
     private String generateFallbackReply(String prompt, String knowledgeContext, String businessName) {
-        if (!knowledgeContext.isBlank() && prompt.toLowerCase().contains("help") || prompt.toLowerCase().contains("info") || prompt.toLowerCase().contains("what")) {
-            return "Based on " + businessName + "'s knowledge base:\n" + knowledgeContext;
+        String lower = prompt != null ? prompt.toLowerCase() : "";
+        if (!knowledgeContext.isBlank() && (lower.contains("help") || lower.contains("info") || lower.contains("what") || lower.contains("service") || lower.contains("price"))) {
+            String preview = knowledgeContext.length() > 800 ? knowledgeContext.substring(0, 800) + "..." : knowledgeContext;
+            return "Based on " + businessName + "'s information:\n" + preview;
         }
-        return "Hello! I am BizAuto360 AI Assistant for " + businessName + ". I can help you manage leads, summarize customer conversations, automate tasks, and provide insights. How can I help your business today?";
+        return "Hello! I am the AI Assistant for " + businessName + ". Ask me about our services, pricing, or connect with us on WhatsApp!";
     }
 
     /**
@@ -281,16 +342,17 @@ public class AiService {
                 .map(d -> d.getTitle() + ": " + d.getContent())
                 .collect(Collectors.joining("\n\n"));
 
+        String cappedKnowledge = capContext(knowledgeContext);
         String systemPrompt = "You are the warm, polite, and professional AI Sales & Customer Support Representative for \"" + businessName + "\".\n"
                 + "A customer has messaged you on WhatsApp (" + customerPhone + ").\n"
                 + "Goal: Provide a helpful, clear, and welcoming answer in 2 to 4 concise sentences (under 60 words).\n"
                 + "Always refer to the business knowledge below when answering product, pricing, service, or policy questions.\n"
                 + "If the customer asks something not in the knowledge base, politely assure them that a team member will follow up shortly.\n"
-                + (knowledgeContext.isBlank() ? "" : "\n=== Business Knowledge Base ===\n" + knowledgeContext);
+                + (cappedKnowledge.isBlank() ? "" : "\n=== Business Knowledge Base ===\n" + cappedKnowledge);
 
         try {
             if (groqApiKey != null && !groqApiKey.isBlank()) {
-                String reply = callGroqApi(incomingMessage, knowledgeContext, businessName);
+                String reply = callGroqChat(systemPrompt, incomingMessage);
                 if (reply != null && !reply.isBlank()) {
                     return reply;
                 }

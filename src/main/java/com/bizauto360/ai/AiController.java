@@ -32,7 +32,7 @@ public class AiController {
             Authentication authentication,
             @RequestBody Map<String, Object> req) {
 
-        String prompt = (String) req.get("prompt");
+        String prompt = (String) (req.get("prompt") != null ? req.get("prompt") : req.get("message"));
         Long convId = req.get("conversationId") != null ? ((Number) req.get("conversationId")).longValue() : null;
 
         AiMessage response = aiService.chat(convId, prompt, authentication != null ? authentication.getName() : null);
@@ -63,6 +63,14 @@ public class AiController {
 
         KnowledgeDocument doc = aiService.addKnowledgeDocument(title, content, sourceType);
         return ResponseEntity.status(HttpStatus.CREATED).body(ApiResponse.created("Document added to knowledge base", doc));
+    }
+
+    @PostMapping("/knowledge/sync-website")
+    @PreAuthorize("hasAnyRole('OWNER', 'ADMIN')")
+    public ResponseEntity<ApiResponse<Map<String, Object>>> syncWebsiteKnowledge(@RequestBody Map<String, String> req) {
+        String websiteUrl = req.get("websiteUrl");
+        Map<String, Object> result = aiService.syncWebsiteKnowledge(websiteUrl);
+        return ResponseEntity.ok(ApiResponse.ok("Website crawled and indexed into AI knowledge base", result));
     }
 
     @DeleteMapping("/knowledge/{docId}")

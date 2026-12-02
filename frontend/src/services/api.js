@@ -103,7 +103,15 @@ export const aiApi = {
   chat: (data) => api.post('/ai/chat', data),
   getKnowledgeDocs: () => api.get('/ai/knowledge'),
   addKnowledgeDoc: (data) => api.post('/ai/knowledge', data),
+  syncWebsite: (websiteUrl) => api.post('/ai/knowledge/sync-website', { websiteUrl }),
+  deleteKnowledgeDoc: (docId) => api.delete(`/ai/knowledge/${docId}`),
   getConversations: () => api.get('/ai/conversations'),
+};
+
+// Tenant Profile API
+export const tenantApi = {
+  getCurrent: () => api.get('/tenants/current'),
+  updateCurrent: (data) => api.patch('/tenants/current', data),
 };
 
 // Subscriptions & Billing API

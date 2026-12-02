@@ -12,4 +12,6 @@ public interface KnowledgeDocumentRepository extends JpaRepository<KnowledgeDocu
     List<KnowledgeDocument> findByTenant_Id(Long tenantId);
 
     Optional<KnowledgeDocument> findByIdAndTenant_Id(Long id, Long tenantId);
+
+    List<KnowledgeDocument> findByTenant_IdAndSourceType(Long tenantId, String sourceType);
 }
