@@ -6,6 +6,7 @@ const { default: makeWASocket, DisconnectReason, useMultiFileAuthState, fetchLat
 const pino = require('pino');
 const path = require('path');
 const fs = require('fs');
+const { useTiDBAuthState } = require('./tidbAuthState');
 
 const app = express();
 app.use(cors());
@@ -16,12 +17,31 @@ const SESSION_DIR = path.join(__dirname, 'auth_info');
 
 let sock = null;
 let currentQr = null;
-let connectionStatus = 'DISCONNECTED'; // 'DISCONNECTED' | 'SCAN_QR' | 'CONNECTED'
+let connectionStatus = 'DISCONNECTED'; // 'DISCONNECTED' | 'CONNECTING' | 'SCAN_QR' | 'CONNECTED'
 let connectedPhone = null;
+let clearAuthSessionFn = null;
 
 async function startWhatsApp() {
   try {
-    const { state, saveCreds } = await useMultiFileAuthState(SESSION_DIR);
+    connectionStatus = 'CONNECTING';
+    let state, saveCreds;
+    try {
+      const tidbAuth = await useTiDBAuthState('mindaxiss_primary');
+      state = tidbAuth.state;
+      saveCreds = tidbAuth.saveCreds;
+      clearAuthSessionFn = tidbAuth.clearSession;
+      console.log('[WhatsApp Web Gateway] Loaded persistent session store from TiDB Cloud.');
+    } catch (dbErr) {
+      console.warn('[WhatsApp Web Gateway] TiDB Auth unavailable, falling back to local file store:', dbErr.message);
+      const fileAuth = await useMultiFileAuthState(SESSION_DIR);
+      state = fileAuth.state;
+      saveCreds = fileAuth.saveCreds;
+      clearAuthSessionFn = async () => {
+        if (fs.existsSync(SESSION_DIR)) {
+          fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+        }
+      };
+    }
     let version;
     try {
       const latest = await fetchLatestBaileysVersion();
@@ -60,8 +80,13 @@ async function startWhatsApp() {
         connectionStatus = 'DISCONNECTED';
         currentQr = null;
         connectedPhone = null;
-        if (statusCode === DisconnectReason.loggedOut && fs.existsSync(SESSION_DIR)) {
-          fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+        if (statusCode === DisconnectReason.loggedOut) {
+          if (clearAuthSessionFn) {
+            await clearAuthSessionFn().catch(() => {});
+          }
+          if (fs.existsSync(SESSION_DIR)) {
+            fs.rmSync(SESSION_DIR, { recursive: true, force: true });
+          }
           setTimeout(startWhatsApp, 2000);
         } else if (shouldReconnect) {
           setTimeout(startWhatsApp, 3000);
@@ -156,7 +181,10 @@ app.post('/send', async (req, res) => {
 app.post('/logout', async (req, res) => {
   try {
     if (sock) {
-      await sock.logout();
+      await sock.logout().catch(() => {});
+    }
+    if (clearAuthSessionFn) {
+      await clearAuthSessionFn().catch(() => {});
     }
     if (fs.existsSync(SESSION_DIR)) {
       fs.rmSync(SESSION_DIR, { recursive: true, force: true });

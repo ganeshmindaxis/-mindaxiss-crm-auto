@@ -262,7 +262,20 @@ public class WhatsAppService {
     public String dispatchWhatsAppWebGateway(String recipientPhone, String content) {
         try {
             RestTemplate rest = createGatewayRestTemplate();
-            Map<?, ?> statusRes = rest.getForObject(gatewayUrl + "/status", Map.class);
+            Map<?, ?> statusRes = null;
+            for (int attempt = 0; attempt < 4; attempt++) {
+                try {
+                    statusRes = rest.getForObject(gatewayUrl + "/status", Map.class);
+                } catch (Exception ignored) {
+                    statusRes = null;
+                }
+                String status = statusRes != null ? String.valueOf(statusRes.get("status")) : "OFFLINE";
+                if ("CONNECTED".equals(status) || "SCAN_QR".equals(status)) {
+                    break;
+                }
+                // Gateway may still be restoring its persistent TiDB session right after container boot
+                Thread.sleep(2000);
+            }
             if (statusRes != null && "CONNECTED".equals(statusRes.get("status"))) {
                 HttpHeaders headers = new HttpHeaders();
                 headers.setContentType(MediaType.APPLICATION_JSON);

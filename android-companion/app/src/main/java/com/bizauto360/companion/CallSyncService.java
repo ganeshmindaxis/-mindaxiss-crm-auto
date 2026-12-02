@@ -27,6 +27,7 @@ public class CallSyncService extends Service {
 
     private static final int NOTIFICATION_ID = 3601;
     private static final String CHANNEL_ID = "mindaxiss_call_channel";
+    private static final Object SYNC_LOCK = new Object();
 
     private AppPreferences prefs;
     private final Handler handler = new Handler(Looper.getMainLooper());
@@ -155,14 +156,15 @@ public class CallSyncService extends Service {
             return;
         }
 
-        // Deduplicate exact same CallLog entry if already synced
-        if (callDate > 0L && callDate == prefs.getLastSyncedCallDate()) {
-            if (onComplete != null) onComplete.run();
-            return;
-        }
-
-        if (callDate > 0L) {
-            prefs.setLastSyncedCallDate(callDate);
+        // Deduplicate exact same CallLog entry atomically across receiver/service threads
+        synchronized (SYNC_LOCK) {
+            if (callDate > 0L && callDate == prefs.getLastSyncedCallDate()) {
+                if (onComplete != null) onComplete.run();
+                return;
+            }
+            if (callDate > 0L) {
+                prefs.setLastSyncedCallDate(callDate);
+            }
         }
 
         final String finalPhone = phoneNumber;
