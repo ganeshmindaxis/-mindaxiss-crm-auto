@@ -8,6 +8,14 @@ const path = require('path');
 const fs = require('fs');
 const { useTiDBAuthState } = require('./tidbAuthState');
 
+// Prevent unhandled rejections/exceptions from killing the background gateway
+process.on('uncaughtException', (err) => {
+  console.error('[WhatsApp Web Gateway] Uncaught exception (kept alive):', err?.message || err);
+});
+process.on('unhandledRejection', (reason) => {
+  console.error('[WhatsApp Web Gateway] Unhandled rejection (kept alive):', reason?.message || reason);
+});
+
 const app = express();
 app.use(cors());
 app.use(express.json());
@@ -19,11 +27,37 @@ let sock = null;
 let currentQr = null;
 let connectionStatus = 'DISCONNECTED'; // 'DISCONNECTED' | 'CONNECTING' | 'SCAN_QR' | 'CONNECTED'
 let connectedPhone = null;
+let lastError = null;
 let clearAuthSessionFn = null;
+let isStarting = false;
+let isLoggedOut = false;
+let reconnectTimer = null;
+
+function scheduleReconnect(delayMs) {
+  if (reconnectTimer) {
+    clearTimeout(reconnectTimer);
+  }
+  reconnectTimer = setTimeout(() => {
+    reconnectTimer = null;
+    startWhatsApp();
+  }, delayMs);
+}
 
 async function startWhatsApp() {
+  if (isStarting) return;
+  isStarting = true;
   try {
+    isLoggedOut = false;
     connectionStatus = 'CONNECTING';
+
+    if (sock) {
+      try {
+        sock.ev.removeAllListeners();
+        sock.end(undefined);
+      } catch (e) {}
+      sock = null;
+    }
+
     let state, saveCreds;
     try {
       const tidbAuth = await useTiDBAuthState('mindaxiss_primary');
@@ -42,6 +76,7 @@ async function startWhatsApp() {
         }
       };
     }
+
     let version;
     try {
       const latest = await fetchLatestBaileysVersion();
@@ -56,10 +91,19 @@ async function startWhatsApp() {
       ...(version ? { version } : {}),
       printQRInTerminal: false,
       logger: pino({ level: 'silent' }),
-      browser: ['MindAxiss', 'Chrome', '120.0.0']
+      browser: ['MindAxiss', 'Chrome', '120.0.0'],
+      connectTimeoutMs: 30000,
+      keepAliveIntervalMs: 25000,
+      syncFullHistory: false
     });
 
-    sock.ev.on('creds.update', saveCreds);
+    sock.ev.on('creds.update', async () => {
+      try {
+        await saveCreds();
+      } catch (e) {
+        console.error('[WhatsApp Web Gateway] saveCreds error:', e.message);
+      }
+    });
 
     sock.ev.on('connection.update', async (update) => {
       const { connection, lastDisconnect, qr } = update;
@@ -67,6 +111,7 @@ async function startWhatsApp() {
       if (qr) {
         currentQr = qr;
         connectionStatus = 'SCAN_QR';
+        lastError = null;
         console.log('\n[WhatsApp Web Gateway] SCAN THIS QR CODE WITH WHATSAPP:');
         try {
           qrcodeTerminal.generate(qr, { small: true });
@@ -75,26 +120,34 @@ async function startWhatsApp() {
 
       if (connection === 'close') {
         const statusCode = (lastDisconnect?.error)?.output?.statusCode;
-        const shouldReconnect = statusCode !== DisconnectReason.loggedOut;
-        console.log('[WhatsApp Web Gateway] Connection closed. Reason:', statusCode, 'Reconnecting:', shouldReconnect);
+        const reasonMsg = lastDisconnect?.error?.message || ('code_' + statusCode);
+        const loggedOutNow = statusCode === DisconnectReason.loggedOut;
+        lastError = reasonMsg;
+        console.log('[WhatsApp Web Gateway] Connection closed. Reason:', statusCode, reasonMsg);
         connectionStatus = 'DISCONNECTED';
         currentQr = null;
         connectedPhone = null;
-        if (statusCode === DisconnectReason.loggedOut) {
+
+        if (loggedOutNow) {
+          isLoggedOut = true;
           if (clearAuthSessionFn) {
             await clearAuthSessionFn().catch(() => {});
           }
           if (fs.existsSync(SESSION_DIR)) {
             fs.rmSync(SESSION_DIR, { recursive: true, force: true });
           }
-          setTimeout(startWhatsApp, 2000);
-        } else if (shouldReconnect) {
-          setTimeout(startWhatsApp, 3000);
+          scheduleReconnect(2000);
+        } else if (statusCode === 440) {
+          // Connection replaced (wait slightly longer before reconnecting)
+          scheduleReconnect(8000);
+        } else {
+          scheduleReconnect(3000);
         }
       } else if (connection === 'open') {
         console.log('[WhatsApp Web Gateway] CONNECTED successfully!');
         connectionStatus = 'CONNECTED';
         currentQr = null;
+        lastError = null;
         connectedPhone = sock?.user?.id?.split(':')[0] || 'Unknown';
         console.log(`[WhatsApp Web Gateway] Active WhatsApp number: +${connectedPhone}`);
       }
@@ -113,10 +166,21 @@ async function startWhatsApp() {
     });
   } catch (err) {
     console.error('[WhatsApp Web Gateway] Init error:', err);
+    lastError = err?.message || 'Init error';
     connectionStatus = 'DISCONNECTED';
-    setTimeout(startWhatsApp, 5000);
+    scheduleReconnect(5000);
+  } finally {
+    isStarting = false;
   }
 }
+
+// Self-healing watchdog: if disconnected for any reason, automatically retry every 30s
+setInterval(() => {
+  if (connectionStatus === 'DISCONNECTED' && !isStarting && !reconnectTimer && !isLoggedOut) {
+    console.log('[WhatsApp Web Gateway] Watchdog detected DISCONNECTED state, reconnecting...');
+    startWhatsApp();
+  }
+}, 30000);
 
 // 1. Status & QR endpoint
 app.get('/status', async (req, res) => {
@@ -134,6 +198,7 @@ app.get('/status', async (req, res) => {
     phone: connectedPhone,
     qr: qrDataUrl,
     rawQr: currentQr,
+    lastError,
     timestamp: new Date().toISOString()
   });
 });
@@ -180,6 +245,7 @@ app.post('/send', async (req, res) => {
 // 3. Logout endpoint
 app.post('/logout', async (req, res) => {
   try {
+    isLoggedOut = true;
     if (sock) {
       await sock.logout().catch(() => {});
     }
@@ -192,7 +258,7 @@ app.post('/logout', async (req, res) => {
     connectionStatus = 'DISCONNECTED';
     currentQr = null;
     connectedPhone = null;
-    setTimeout(startWhatsApp, 2000);
+    scheduleReconnect(2000);
     res.json({ success: true, message: 'Logged out successfully' });
   } catch (e) {
     res.status(500).json({ success: false, error: e.message });
