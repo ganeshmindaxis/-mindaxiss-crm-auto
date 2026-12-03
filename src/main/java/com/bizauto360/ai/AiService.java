@@ -16,6 +16,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.client.RestTemplate;
 
+import com.bizauto360.automation.AutoMessageConfigRepository;
 import com.bizauto360.business.BusinessRepository;
 import com.bizauto360.common.context.TenantContext;
 import com.bizauto360.common.exception.ResourceNotFoundException;
@@ -42,6 +43,7 @@ public class AiService {
     private final TenantRepository tenantRepository;
     private final UserRepository userRepository;
     private final BusinessRepository businessRepository;
+    private final AutoMessageConfigRepository autoMessageConfigRepository;
     private final WebsiteCrawlerService websiteCrawlerService;
     private final RestTemplate restTemplate = new RestTemplate();
 
@@ -52,6 +54,7 @@ public class AiService {
             TenantRepository tenantRepository,
             UserRepository userRepository,
             BusinessRepository businessRepository,
+            AutoMessageConfigRepository autoMessageConfigRepository,
             WebsiteCrawlerService websiteCrawlerService) {
         this.conversationRepository = conversationRepository;
         this.messageRepository = messageRepository;
@@ -59,6 +62,7 @@ public class AiService {
         this.tenantRepository = tenantRepository;
         this.userRepository = userRepository;
         this.businessRepository = businessRepository;
+        this.autoMessageConfigRepository = autoMessageConfigRepository;
         this.websiteCrawlerService = websiteCrawlerService;
     }
 
@@ -191,10 +195,14 @@ public class AiService {
         doc.setSourceType("WEBSITE");
         KnowledgeDocument saved = knowledgeRepository.save(doc);
 
-        // Persist the domain URL on Business profile too
+        // Persist the domain URL on Business profile and AutoMessageConfig so WhatsApp auto-replies send it automatically
         businessRepository.findByTenant_Id(tenantId).ifPresent(b -> {
             b.setWebsite(crawl.getNormalizedUrl());
             businessRepository.save(b);
+        });
+        autoMessageConfigRepository.findByTenant_Id(tenantId).ifPresent(cfg -> {
+            cfg.setWebsiteUrl(crawl.getNormalizedUrl());
+            autoMessageConfigRepository.save(cfg);
         });
 
         Map<String, Object> result = new HashMap<>();

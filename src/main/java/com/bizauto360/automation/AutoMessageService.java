@@ -15,6 +15,10 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.bizauto360.ai.KnowledgeDocument;
+import com.bizauto360.ai.KnowledgeDocumentRepository;
+import com.bizauto360.business.Business;
+import com.bizauto360.business.BusinessRepository;
 import com.bizauto360.call.CallEvent;
 import com.bizauto360.call.CallEventRepository;
 import com.bizauto360.common.context.TenantContext;
@@ -40,6 +44,8 @@ public class AutoMessageService {
     private final SmsService smsService;
     private final AutomationExecutionRepository executionRepository;
     private final CustomerRepository customerRepository;
+    private final BusinessRepository businessRepository;
+    private final KnowledgeDocumentRepository knowledgeDocumentRepository;
 
     @Value("${app.public-base-url:https://mindaxiss-crm-auto.onrender.com}")
     private String publicBaseUrl;
@@ -51,7 +57,9 @@ public class AutoMessageService {
             WhatsAppService whatsAppService,
             SmsService smsService,
             AutomationExecutionRepository executionRepository,
-            CustomerRepository customerRepository) {
+            CustomerRepository customerRepository,
+            BusinessRepository businessRepository,
+            KnowledgeDocumentRepository knowledgeDocumentRepository) {
         this.configRepository = configRepository;
         this.tenantRepository = tenantRepository;
         this.callEventRepository = callEventRepository;
@@ -59,13 +67,22 @@ public class AutoMessageService {
         this.smsService = smsService;
         this.executionRepository = executionRepository;
         this.customerRepository = customerRepository;
+        this.businessRepository = businessRepository;
+        this.knowledgeDocumentRepository = knowledgeDocumentRepository;
     }
 
     @Transactional
     public AutoMessageConfig getConfig() {
         Long tenantId = getRequiredTenantId();
-        return configRepository.findByTenant_Id(tenantId)
+        AutoMessageConfig cfg = configRepository.findByTenant_Id(tenantId)
                 .orElseGet(() -> createDefaultConfig(tenantId));
+        if (isBlankOrPlaceholder(cfg.getWebsiteUrl())) {
+            String resolved = resolveSyncedWebsite(tenantId);
+            if (resolved != null) {
+                cfg.setWebsiteUrl(resolved);
+            }
+        }
+        return cfg;
     }
 
     @Transactional
@@ -158,19 +175,10 @@ public class AutoMessageService {
         }
 
         if (templateText == null || templateText.isBlank()) {
-            templateText = "Thank you for contacting {BUSINESS_NAME}! Check our digital catalog: {CARD_LINK}";
+            templateText = "Thank you for contacting {BUSINESS_NAME}! Visit our website: {CARD_LINK}";
         }
 
-        String cardLink = publicBaseUrl + "/c/" + tenant.getSlug();
-        String hoursStr = cfg.getBusinessHoursStart() + " - " + cfg.getBusinessHoursEnd();
-
-        return templateText
-                .replace("{NAME}", customerName)
-                .replace("{BUSINESS_NAME}", tenant.getBusinessName())
-                .replace("{CARD_LINK}", cardLink)
-                .replace("{REVIEW_LINK}", cfg.getGoogleReviewLink() != null ? cfg.getGoogleReviewLink() : cardLink)
-                .replace("{CATALOG_LINK}", cfg.getCatalogPdfUrl() != null ? cfg.getCatalogPdfUrl() : cardLink)
-                .replace("{HOURS}", hoursStr);
+        return formatTemplate(templateText, tenant, cfg, customerName);
     }
 
     /**
@@ -252,20 +260,11 @@ public class AutoMessageService {
         }
 
         if (templateText == null || templateText.isBlank()) {
-            templateText = "Thank you for contacting {BUSINESS_NAME}! Check our digital catalog: {CARD_LINK}";
+            templateText = "Thank you for contacting {BUSINESS_NAME}! Visit our website: {CARD_LINK}";
         }
 
-        // 4. Merge tags
-        String cardLink = publicBaseUrl + "/c/" + tenant.getSlug();
-        String hoursStr = cfg.getBusinessHoursStart() + " - " + cfg.getBusinessHoursEnd();
-
-        String finalMessage = templateText
-                .replace("{NAME}", customerName)
-                .replace("{BUSINESS_NAME}", tenant.getBusinessName())
-                .replace("{CARD_LINK}", cardLink)
-                .replace("{REVIEW_LINK}", cfg.getGoogleReviewLink() != null ? cfg.getGoogleReviewLink() : cardLink)
-                .replace("{CATALOG_LINK}", cfg.getCatalogPdfUrl() != null ? cfg.getCatalogPdfUrl() : cardLink)
-                .replace("{HOURS}", hoursStr);
+        // 4. Merge tags (uses client's live synced website URL when present)
+        String finalMessage = formatTemplate(templateText, tenant, cfg, customerName);
 
         // 5. Dispatch via configured channel
         String channel = cfg.getPreferredChannel() != null ? cfg.getPreferredChannel().toUpperCase() : "WHATSAPP";
@@ -306,13 +305,9 @@ public class AutoMessageService {
         String channel = cfg.getPreferredChannel() != null ? cfg.getPreferredChannel().toUpperCase() : "WHATSAPP";
         String template = cfg.getMissedCallTemplate();
         if (template == null || template.isBlank()) {
-            template = "Hello {NAME}! Thank you for reaching out to {BUSINESS_NAME}. View our catalog: {CARD_LINK}";
+            template = "Hello {NAME}! Thank you for reaching out to {BUSINESS_NAME}. Visit our website: {CARD_LINK}";
         }
-        String cardLink = cfg.isDigitalCardEnabled() ? publicBaseUrl + "/c/" + tenant.getSlug() : "";
-        String msg = template
-                .replace("{NAME}", "Valued Customer")
-                .replace("{BUSINESS_NAME}", tenant.getBusinessName())
-                .replace("{CARD_LINK}", cardLink);
+        String msg = formatTemplate(template, tenant, cfg, "Valued Customer");
 
         if ("WHATSAPP".equals(channel) || "BOTH".equals(channel)) {
             whatsAppService.sendAutoMessage(tenant, testPhone, msg);
@@ -320,6 +315,55 @@ public class AutoMessageService {
         if ("SMS".equals(channel) || "BOTH".equals(channel)) {
             smsService.sendAutoSms(tenant, testPhone, msg);
         }
+    }
+
+    private String formatTemplate(String templateText, Tenant tenant, AutoMessageConfig cfg, String customerName) {
+        String primaryLink = resolvePrimaryLink(tenant, cfg);
+        String hoursStr = (cfg.getBusinessHoursStart() != null ? cfg.getBusinessHoursStart() : "09:00")
+                + " - " + (cfg.getBusinessHoursEnd() != null ? cfg.getBusinessHoursEnd() : "19:00");
+
+        return templateText
+                .replace("{NAME}", customerName)
+                .replace("{BUSINESS_NAME}", tenant.getBusinessName())
+                .replace("{CARD_LINK}", primaryLink)
+                .replace("{WEBSITE_LINK}", primaryLink)
+                .replace("{REVIEW_LINK}", cfg.getGoogleReviewLink() != null && !cfg.getGoogleReviewLink().isBlank()
+                        ? cfg.getGoogleReviewLink() : primaryLink)
+                .replace("{CATALOG_LINK}", cfg.getCatalogPdfUrl() != null && !cfg.getCatalogPdfUrl().isBlank()
+                        ? cfg.getCatalogPdfUrl() : primaryLink)
+                .replace("{HOURS}", hoursStr);
+    }
+
+    private String resolvePrimaryLink(Tenant tenant, AutoMessageConfig cfg) {
+        if (cfg != null && !isBlankOrPlaceholder(cfg.getWebsiteUrl())) {
+            return cfg.getWebsiteUrl().trim();
+        }
+        String synced = resolveSyncedWebsite(tenant.getId());
+        if (synced != null) {
+            return synced;
+        }
+        return publicBaseUrl + "/c/" + tenant.getSlug();
+    }
+
+    private String resolveSyncedWebsite(Long tenantId) {
+        Optional<Business> bizOpt = businessRepository.findByTenant_Id(tenantId);
+        if (bizOpt.isPresent() && !isBlankOrPlaceholder(bizOpt.get().getWebsite())) {
+            return bizOpt.get().getWebsite().trim();
+        }
+        List<KnowledgeDocument> websiteDocs = knowledgeDocumentRepository.findByTenant_IdAndSourceType(tenantId, "WEBSITE");
+        for (KnowledgeDocument doc : websiteDocs) {
+            if (doc.getTitle() != null && doc.getTitle().startsWith("Live Website: ")) {
+                String url = doc.getTitle().substring("Live Website: ".length()).trim();
+                if (!url.isBlank()) {
+                    return url;
+                }
+            }
+        }
+        return null;
+    }
+
+    private boolean isBlankOrPlaceholder(String url) {
+        return url == null || url.isBlank() || url.contains("mycompany.com");
     }
 
     private boolean isNumberBlocked(String phone, String blockedNumbersStr) {

@@ -104,12 +104,16 @@ export default function AutoMessagePage() {
   };
 
   // Preview replacement
+  const previewWebsiteLink = (config.websiteUrl && !config.websiteUrl.includes('mycompany.com'))
+    ? config.websiteUrl
+    : 'https://mindaxiss.com';
   const previewText = getCurrentTemplate()
     .replace('{NAME}', 'Ganesh Mehta')
     .replace('{BUSINESS_NAME}', 'MindAxiss Client Solutions')
-    .replace('{CARD_LINK}', 'https://mindaxiss.com/c/digital-profile')
+    .replace('{CARD_LINK}', previewWebsiteLink)
+    .replace('{WEBSITE_LINK}', previewWebsiteLink)
     .replace('{REVIEW_LINK}', config.googleReviewLink || 'https://g.page/review')
-    .replace('{CATALOG_LINK}', config.catalogPdfUrl || 'https://mindaxiss.com/catalog.pdf')
+    .replace('{CATALOG_LINK}', config.catalogPdfUrl || previewWebsiteLink)
     .replace('{HOURS}', `${config.businessHoursStart} - ${config.businessHoursEnd}`);
 
   return (

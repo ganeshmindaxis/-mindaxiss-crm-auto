@@ -94,12 +94,17 @@ public class PublicChatbotController {
 
         if (bizOpt.isPresent()) {
             Business b = bizOpt.get();
-            if (b.getWebsite() != null) website = b.getWebsite();
+            if (b.getWebsite() != null && !b.getWebsite().isBlank()) {
+                website = b.getWebsite();
+                catalogUrl = website;
+            }
         }
         if (cfgOpt.isPresent()) {
             AutoMessageConfig cfg = cfgOpt.get();
             hours = cfg.getBusinessHoursStart() + " - " + cfg.getBusinessHoursEnd();
-            if (cfg.getCatalogPdfUrl() != null && !cfg.getCatalogPdfUrl().isBlank()) {
+            if (cfg.getWebsiteUrl() != null && !cfg.getWebsiteUrl().isBlank() && !cfg.getWebsiteUrl().contains("mycompany.com")) {
+                catalogUrl = cfg.getWebsiteUrl();
+            } else if (cfg.getCatalogPdfUrl() != null && !cfg.getCatalogPdfUrl().isBlank()) {
                 catalogUrl = cfg.getCatalogPdfUrl();
             }
         }
@@ -169,7 +174,12 @@ public class PublicChatbotController {
         sb.append("Business Name: ").append(tenant.getBusinessName()).append("\n");
         sb.append("Contact Phone / WhatsApp: ").append(tenant.getPhone()).append("\n");
         sb.append("Email: ").append(tenant.getEmail()).append("\n");
-        sb.append("Digital Catalog: https://bizauto360.com/c/").append(tenant.getSlug()).append("\n");
+        sb.append("Website / Profile: ").append(
+                businessRepository.findByTenant_Id(tenant.getId())
+                        .map(Business::getWebsite)
+                        .filter(w -> w != null && !w.isBlank())
+                        .orElse("https://mindaxiss-crm-auto.onrender.com/c/" + tenant.getSlug())
+        ).append("\n");
 
         businessRepository.findByTenant_Id(tenant.getId()).ifPresent(b -> {
             if (b.getIndustry() != null) sb.append("Industry: ").append(b.getIndustry()).append("\n");
